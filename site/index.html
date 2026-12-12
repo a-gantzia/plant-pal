@@ -82,7 +82,7 @@ The shelf sorts by days until the next check. Everything is saved in this browse
       <h3>Under the hood</h3>
       <ol>
         <li><strong>Zero-shot vision.</strong> CLIP ViT-B/16 runs in your browser through transformers.js and ONNX Runtime Web. The vision encoder uses 16-bit weights (about 170 MB, cached after the first visit).</li>
-        <li><strong>Prompt ensembling.</strong> Each of 38 houseplants has 2 or 3 descriptions, each written in 3 phrasings, plus 7 kinds of "not a plant". The text encoder embeds all of them once; each class is the normalised average of its prompt vectors. Those class vectors are then cached in this browser, so later visits skip the text model.</li>
+        <li><strong>Prompt ensembling.</strong> Each of 38 houseplants has 2 or 3 descriptions, each written in 3 phrasings, plus 7 kinds of "not a plant". CLIP's full-precision text encoder embedded all of them ahead of time; each class is the normalised average of its prompt vectors. Those 45 vectors ship with the page (31 KB), so your browser never downloads the text model.</li>
         <li><strong>Matching.</strong> The photo's vector is compared with every class by cosine similarity, and a softmax with CLIP's temperature of 100 turns that into probabilities.</li>
         <li><strong>Knowing when it doesn't know.</strong> If "not a plant" outweighs the best plant, it says so. Below 45% or a lead under 20 points, it calls it a best guess and shows the runners-up.</li>
       </ol>

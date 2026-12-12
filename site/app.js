@@ -12,7 +12,7 @@ const params = new URLSearchParams(location.search);
 const MODEL_KEY = MODELS[params.get("model")] ? params.get("model") : "b16";
 const MODEL = MODELS[MODEL_KEY];
 const WANT_VISION = DTYPES.has(params.get("vision")) ? params.get("vision") : "fp16";
-const TEXT_DTYPE = DTYPES.has(params.get("text")) ? params.get("text") : "q8";
+const TEXT_DTYPE = DTYPES.has(params.get("text")) ? params.get("text") : "fp32";
 
 const $ = (id) => document.getElementById(id);
 const plants = await (await fetch("plants.json")).json();
@@ -45,13 +45,30 @@ function hashText(s) {
 }
 const CACHE_KEY = `plantpal.classvecs.${MODEL_KEY}.${TEXT_DTYPE}.${hashText(JSON.stringify(classes.map((c) => c.texts)))}`;
 
+function decodeVecs(raw) {
+  const bytes = Uint8Array.from(atob(raw.data), (c) => c.charCodeAt(0));
+  const flat = new Float32Array(bytes.buffer);
+  return classes.map((_, i) => flat.slice(i * raw.dim, (i + 1) * raw.dim));
+}
+
+// Class vectors computed once with the full-precision text encoder and shipped with the page,
+// so visitors only download the vision model.
+async function readShippedClasses() {
+  if (params.has("text")) return null;
+  try {
+    const raw = await (await fetch("classvecs.json")).json();
+    if (raw.key !== CACHE_KEY) return null;
+    return decodeVecs(raw);
+  } catch {
+    return null;
+  }
+}
+
 function readCachedClasses() {
   try {
     const raw = JSON.parse(localStorage.getItem(CACHE_KEY));
     if (!raw) return null;
-    const bytes = Uint8Array.from(atob(raw.data), (c) => c.charCodeAt(0));
-    const flat = new Float32Array(bytes.buffer);
-    return classes.map((_, i) => flat.slice(i * raw.dim, (i + 1) * raw.dim));
+    return decodeVecs(raw);
   } catch {
     return null;
   }
@@ -85,7 +102,7 @@ function toF32(tensor) {
   return Float32Array.from(d);
 }
 
-const engine = { visionDtype: null, device: "wasm", textFromCache: false };
+const engine = { visionDtype: null, device: "wasm", textSource: null };
 let enginePromise = null;
 function loadEngine() {
   if (enginePromise) return enginePromise;
@@ -123,8 +140,12 @@ function loadEngine() {
     };
 
     const visionP = Promise.all([T.AutoProcessor.from_pretrained(MODEL), loadVision()]);
-    let classVecs = readCachedClasses();
-    engine.textFromCache = Boolean(classVecs);
+    let classVecs = await readShippedClasses();
+    engine.textSource = classVecs ? "shipped" : null;
+    if (!classVecs) {
+      classVecs = readCachedClasses();
+      if (classVecs) engine.textSource = "cache";
+    }
     if (!classVecs) {
       const [tok, textModel] = await Promise.all([
         T.AutoTokenizer.from_pretrained(MODEL),
@@ -144,6 +165,7 @@ function loadEngine() {
       for (const p of parts) { flat.set(p, off); off += p.length; }
       classVecs = classEmbeddings(flat, dim, classes);
       writeCachedClasses(classVecs);
+      engine.textSource = "computed";
       textModel.dispose?.();
     }
     const [processor, vision] = await visionP;
@@ -262,7 +284,7 @@ function scoresPanel(scores, ms) {
   const p = document.createElement("p");
   p.textContent =
     `CLIP ${MODEL_KEY === "b16" ? "ViT-B/16" : "ViT-B/32"} on ${engine.device === "webgpu" ? "your GPU (WebGPU)" : "your CPU (WebAssembly)"}, ` +
-    `vision weights ${engine.visionDtype}, text vectors ${engine.textFromCache ? "from this browser's cache" : `computed now (${TEXT_DTYPE})`}. ` +
+    `vision weights ${engine.visionDtype}, plant vectors ${{ shipped: "precomputed with the full-precision text encoder", cache: "from this browser's cache", computed: `computed just now (${TEXT_DTYPE} text encoder)` }[engine.textSource]}. ` +
     `${(ms / 1000).toFixed(2)} s for this photo. Hover a percentage for the raw cosine similarity.`;
   panel.append(h, bars, p);
   return panel;
@@ -390,6 +412,19 @@ function addToShelf(plantId, spot) {
   items.push({ key: crypto.randomUUID?.() ?? String(Date.now()), plantId, spot, lastWatered: today() });
   writeShelf(items);
   renderShelf();
+
+// Maintenance: ?export=1 prints this browser's computed plant vectors so they can be shipped.
+if (params.get("export") === "1") {
+  const raw = localStorage.getItem(CACHE_KEY);
+  const pre = document.createElement("pre");
+  pre.id = "export";
+  pre.style.cssText = "white-space:pre-wrap;word-break:break-all;font-size:11px";
+  if (raw) {
+    const { dim, data } = JSON.parse(raw);
+    pre.textContent = `key ${CACHE_KEY}\ndim ${dim}\nlen ${data.length}\nfnv ${hashText(data)}\n` + data.match(/.{1,100}/g).join("\n");
+  } else pre.textContent = "No computed vectors in this browser yet. Identify a photo first.";
+  document.body.append(pre);
+}
 }
 
 function renderShelf() {

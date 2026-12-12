@@ -51,14 +51,43 @@ function decodeVecs(raw) {
   return classes.map((_, i) => flat.slice(i * raw.dim, (i + 1) * raw.dim));
 }
 
+// Shipped vectors are stored as one signed byte per number plus a scale per class (23 KB instead
+// of 92 KB). That rounding moves cosine scores by well under 1%; the model itself stays full precision.
+function decodeShipped(raw) {
+  const bytes = Uint8Array.from(atob(raw.q), (c) => c.charCodeAt(0));
+  const q = new Int8Array(bytes.buffer);
+  return classes.map((_, i) => {
+    const v = new Float32Array(raw.dim);
+    let norm = 0;
+    for (let j = 0; j < raw.dim; j++) { v[j] = q[i * raw.dim + j] * raw.scales[i]; norm += v[j] * v[j]; }
+    norm = Math.sqrt(norm) || 1;
+    for (let j = 0; j < raw.dim; j++) v[j] /= norm;
+    return v;
+  });
+}
+
+function exportShipped(vecs) {
+  const dim = vecs[0].length;
+  const q = new Int8Array(vecs.length * dim);
+  const scales = vecs.map((v, i) => {
+    const scale = Number((Math.max(...v.map(Math.abs)) / 127).toPrecision(6));
+    for (let j = 0; j < dim; j++) q[i * dim + j] = Math.max(-127, Math.min(127, Math.round(v[j] / scale)));
+    return scale;
+  });
+  const bytes = new Uint8Array(q.buffer);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return JSON.stringify({ key: CACHE_KEY, dim, n: vecs.length, scales, q: btoa(bin) });
+}
+
 // Class vectors computed once with the full-precision text encoder and shipped with the page,
 // so visitors only download the vision model.
 async function readShippedClasses() {
   if (params.has("text")) return null;
   try {
     const raw = await (await fetch("classvecs.json")).json();
-    if (raw.key !== CACHE_KEY) return null;
-    return decodeVecs(raw);
+    if (raw.key !== CACHE_KEY || raw.n !== classes.length) return null;
+    return decodeShipped(raw);
   } catch {
     return null;
   }
@@ -412,19 +441,6 @@ function addToShelf(plantId, spot) {
   items.push({ key: crypto.randomUUID?.() ?? String(Date.now()), plantId, spot, lastWatered: today() });
   writeShelf(items);
   renderShelf();
-
-// Maintenance: ?export=1 prints this browser's computed plant vectors so they can be shipped.
-if (params.get("export") === "1") {
-  const raw = localStorage.getItem(CACHE_KEY);
-  const pre = document.createElement("pre");
-  pre.id = "export";
-  pre.style.cssText = "white-space:pre-wrap;word-break:break-all;font-size:11px";
-  if (raw) {
-    const { dim, data } = JSON.parse(raw);
-    pre.textContent = `key ${CACHE_KEY}\ndim ${dim}\nlen ${data.length}\nfnv ${hashText(data)}\n` + data.match(/.{1,100}/g).join("\n");
-  } else pre.textContent = "No computed vectors in this browser yet. Identify a photo first.";
-  document.body.append(pre);
-}
 }
 
 function renderShelf() {
@@ -500,3 +516,16 @@ $("manualAdd").addEventListener("click", () => {
   toast(`${plantsById.get(manual.value).name} added to your shelf`);
 });
 renderShelf();
+
+// Maintenance: ?export=1 prints this browser's computed plant vectors so they can be shipped.
+if (params.get("export") === "1") {
+  const pre = document.createElement("pre");
+  pre.id = "export";
+  pre.style.cssText = "white-space:pre-wrap;word-break:break-all;font-size:11px";
+  const vecs = readCachedClasses();
+  if (vecs) {
+    const json = exportShipped(vecs);
+    pre.textContent = `fnv ${hashText(json)} len ${json.length}\n` + json.match(/.{1,100}/g).join("\n");
+  } else pre.textContent = "No computed vectors in this browser yet. Identify a photo first.";
+  document.body.append(pre);
+}

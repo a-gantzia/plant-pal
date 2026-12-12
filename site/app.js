@@ -85,7 +85,7 @@ function exportShipped(vecs) {
 async function readShippedClasses() {
   if (params.has("text")) return null;
   try {
-    const raw = await (await fetch("classvecs.json")).json();
+    const raw = await (await fetch("classvecs.json?v=4")).json();
     if (raw.key !== CACHE_KEY || raw.n !== classes.length) return null;
     return decodeShipped(raw);
   } catch {

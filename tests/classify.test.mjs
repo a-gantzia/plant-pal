@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { buildCandidates, aggregate, decide, NOT_A_PLANT } from "../site/classify.js";
+import { buildClasses, classEmbeddings, scoreImage, decide, normalize, NOT_A_PLANT, TEMPLATES } from "../site/classify.js";
 
 const plants = JSON.parse(readFileSync(new URL("../site/plants.json", import.meta.url)));
 
@@ -17,39 +17,51 @@ test("care data is complete and ids are unique", () => {
   }
 });
 
-test("every description is unique so scores map back to one plant", () => {
-  const texts = buildCandidates(plants).map((c) => c.text);
+test("one class per plant plus one per not-a-plant kind, and every prompt is unique", () => {
+  const classes = buildClasses(plants);
+  assert.equal(classes.length, plants.length + NOT_A_PLANT.length);
+  const texts = classes.flatMap((c) => c.texts);
   assert.equal(new Set(texts).size, texts.length);
-  assert.equal(texts.length, plants.reduce((n, p) => n + p.labels.length, 0) + NOT_A_PLANT.length);
+  assert.equal(classes[0].texts.length, plants[0].labels.length * TEMPLATES.length);
 });
 
-const toy = [
-  { id: "a", labels: ["a1", "a2"] },
-  { id: "b", labels: ["b1", "b2"] },
-  { id: "c", labels: ["c1", "c2"] },
-];
-const cands = buildCandidates(toy);
-const scoresFrom = (m) => cands.map((c) => ({ label: c.text, score: m[c.text] ?? 0 }));
+// Toy 3-d embeddings: class a points along x, b along y, the not-a-plant class along z.
+const toyPlants = [{ id: "a", name: "A", labels: ["a"] }, { id: "b", name: "B", labels: ["b"] }];
+const classes = buildClasses(toyPlants).slice(0, 3);
+const embeds = classEmbeddings(
+  Float32Array.from([
+    ...[1, 0, 0], ...[2, 0.1, 0], ...[1, -0.1, 0], // a: three templates
+    ...[0, 1, 0], ...[0, 3, 0], ...[0.1, 1, 0], // b
+    ...[0, 0, 1], ...[0, 0, 2], // not a plant: two templates
+  ]),
+  3,
+  classes
+);
 
-test("aggregate sums each plant's descriptions", () => {
-  const { ranked, notPlant } = aggregate(scoresFrom({ a1: 0.2, a2: 0.3, b1: 0.4, [NOT_A_PLANT[0]]: 0.1 }), cands);
-  assert.equal(ranked[0].plantId, "a");
-  assert.ok(Math.abs(ranked[0].prob - 0.5) < 1e-9);
-  assert.ok(Math.abs(notPlant - 0.1) < 1e-9);
+test("class vectors are unit-length averages of their prompts", () => {
+  for (const e of embeds) assert.ok(Math.abs(Math.hypot(...e) - 1) < 1e-6);
+  assert.ok(embeds[0][0] > 0.99 && embeds[1][1] > 0.99 && embeds[2][2] > 0.99);
 });
 
-test("a clear winner is 'sure'", () => {
-  const d = decide(aggregate(scoresFrom({ a1: 0.5, a2: 0.2, b1: 0.1, c1: 0.1 }), cands));
-  assert.equal(d.kind, "sure");
-  assert.equal(d.top.plantId, "a");
-  assert.deepEqual(d.alternatives.map((x) => x.plantId), ["b", "c"]);
+test("a photo close to one class is 'sure'", () => {
+  const s = scoreImage(Float32Array.from([0.9, 0.1, 0.05]), embeds, classes);
+  assert.equal(s.ranked[0].plantId, "a");
+  assert.ok(Math.abs(s.ranked.reduce((t, r) => t + r.prob, 0) + s.notPlant - 1) < 1e-6);
+  assert.equal(decide(s).kind, "sure");
 });
 
-test("a close call is 'unsure'", () => {
-  assert.equal(decide(aggregate(scoresFrom({ a1: 0.4, b1: 0.35, c1: 0.25 }), cands)).kind, "unsure");
+test("a photo between two plants is 'unsure'", () => {
+  const mid = Float32Array.from(embeds[0], (x, d) => x + embeds[1][d]);
+  const s = scoreImage(mid, embeds, classes);
+  assert.equal(decide(s).kind, "unsure");
 });
 
-test("mostly not-a-plant says so", () => {
-  const m = Object.fromEntries(NOT_A_PLANT.map((t) => [t, 0.1]));
-  assert.equal(decide(aggregate(scoresFrom({ ...m, a1: 0.3 }), cands)).kind, "no_plant");
+test("a photo of something else says so", () => {
+  const s = scoreImage(Float32Array.from([0.1, 0.1, 1]), embeds, classes);
+  assert.equal(decide(s).kind, "no_plant");
+  assert.equal(s.bestNotPlant.label, classes[2].label);
+});
+
+test("normalize handles a zero vector", () => {
+  assert.deepEqual([...normalize([0, 0])], [0, 0]);
 });

@@ -27,7 +27,7 @@ jobs:
         run: node --test tests/*.test.mjs
       - name: Page references only files that ship
         run: |
-          for f in style.css app.js classify.js shelf.js plants.json; do
+          for f in style.css explain.css app.js explain.js classify.js shelf.js plants.json; do
             test -f "site/$f" || { echo "missing site/$f"; exit 1; }
           done
 

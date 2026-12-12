@@ -4,70 +4,119 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Plant Pal: name your houseplant from a photo</title>
-  <meta name="description" content="Snap a photo of a houseplant. A vision-language model running in your browser names it, tells you how to care for it and whether it's safe for pets." />
+  <meta name="description" content="Snap a photo of a houseplant. A vision model running in your browser names it, tells you how to care for it and whether it's safe for pets." />
+  <meta name="theme-color" content="#2f7a4a" />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🪴</text></svg>" />
   <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="explain.css" />
 </head>
 <body>
   <header class="hero">
-    <h1>Plant Pal</h1>
-    <p class="lede">Snap a houseplant. A vision model running <strong>in your browser</strong> names it, then tells you how much light and water it wants and whether it's safe for your cat.</p>
+    <svg class="leaf leaf-a" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 95C20 70 12 38 50 5c38 33 30 65 0 90z"/><path d="M50 92V12" class="vein"/></svg>
+    <svg class="leaf leaf-b" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 95C20 70 12 38 50 5c38 33 30 65 0 90z"/><path d="M50 92V12" class="vein"/></svg>
+    <p class="eyebrow">Plant Pal</p>
+    <h1>What's that plant, and is it happy?</h1>
+    <p class="lede">Snap a houseplant. You'll get its name, how much light and water it wants, and whether it's safe around your cat.</p>
   </header>
 
   <main>
     <section class="drop" id="drop" aria-label="Plant photo">
-      <input id="file" type="file" accept="image/*" capture="environment" hidden />
-      <img id="preview" alt="" hidden />
-      <div id="dropText" class="drop-text">
-        <button id="pick" class="primary" type="button">Take or choose a photo</button>
-        <p class="sub">or drop an image here. Your photo never leaves your device.</p>
+      <input id="camera" type="file" accept="image/*" capture="environment" hidden />
+      <input id="file" type="file" accept="image/*" hidden />
+      <div class="drop-empty" id="dropEmpty">
+        <div class="drop-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+        </div>
+        <h2 data-explain="**Zero-shot image classification, on your device.**
+
+The page downloads OpenAI's CLIP vision model (ViT-B/16, 16-bit weights) through transformers.js and runs it with WebAssembly in your browser. No server ever sees the photo.
+
+Zero-shot means no plant photos were used for training: CLIP learned to match pictures with captions from 400 million image-text pairs, so it can compare your photo with written plant descriptions.">Show me your plant</h2>
+        <p class="sub">Fill the frame with leaves. Your photo never leaves your device.</p>
+        <div class="buttons">
+          <button id="snap" class="primary" type="button">Take a photo</button>
+          <button id="pick" class="secondary" type="button">Upload one</button>
+        </div>
+        <p class="sub tiny">or drop an image anywhere on this box</p>
+      </div>
+      <div class="drop-photo" id="dropPhoto" hidden>
+        <img id="preview" alt="Your plant photo" />
+        <div class="scan" id="scan" hidden><span></span></div>
       </div>
     </section>
+
+    <div id="progress" class="progress" hidden>
+      <div class="progress-row"><span id="progressText">Getting ready…</span><span id="progressPct"></span></div>
+      <div class="progress-track"><span id="progressFill"></span></div>
+    </div>
     <p id="status" class="status" aria-live="polite"></p>
 
     <section id="result" class="result" aria-live="polite" hidden></section>
 
     <section class="shelf-wrap">
-      <h2>My shelf</h2>
-      <p class="sub">Plants you've added, thirstiest first. "Check" means feel the soil: water only if it's dry.</p>
+      <div class="section-head">
+        <h2 data-explain="**A tiny scheduling model.**
+
+Each plant has a typical number of days between checks. It's multiplied by 0.85 for a bright spot, 1 for medium and 1.25 for a dim one, and by 1.3 from November to February (flipped for the southern hemisphere), because plants drink less in low light and cold.
+
+The shelf sorts by days until the next check. Everything is saved in this browser only.">My shelf</h2>
+        <span id="shelfCount" class="count"></span>
+      </div>
+      <p class="sub">Thirstiest first. "Check" means feel the top of the soil and water only if it's dry.</p>
       <div id="shelf" class="shelf"></div>
       <details class="add-manual">
         <summary>Add a plant without a photo</summary>
-        <select id="manualPlant" aria-label="Plant"></select>
-        <button id="manualAdd" type="button" class="ghost">Add to shelf</button>
+        <div class="manual-row">
+          <select id="manualPlant" aria-label="Plant"></select>
+          <select id="manualSpot" aria-label="Spot">
+            <option value="bright">bright spot</option>
+            <option value="medium" selected>medium spot</option>
+            <option value="low">dim spot</option>
+          </select>
+          <button id="manualAdd" type="button" class="secondary">Add to shelf</button>
+        </div>
       </details>
     </section>
 
-    <section class="how">
-      <h2>How it works</h2>
+    <section class="xp-only xp-panel how">
+      <h3>Under the hood</h3>
       <ol>
-        <li><strong>Zero-shot vision.</strong> The page loads OpenAI's CLIP (ViT-B/32, quantised for the web) through transformers.js and runs it on your device. No server sees the photo.</li>
-        <li><strong>Label ensembling.</strong> Each of 38 houseplants has a few written descriptions, plus seven "not a plant" descriptions. CLIP scores the photo against all of them, and a plant's probability is the sum over its descriptions.</li>
-        <li><strong>Knowing when it doesn't know.</strong> If "not a plant" outweighs the best plant, or the top two plants are close, it says so and shows the runners-up.</li>
-        <li><strong>A watering plan.</strong> Each plant's typical interval is stretched for dim spots and winter, so the shelf tells you what to check today.</li>
+        <li><strong>Zero-shot vision.</strong> CLIP ViT-B/16 runs in your browser through transformers.js and ONNX Runtime Web. The vision encoder uses 16-bit weights (about 170 MB, cached after the first visit).</li>
+        <li><strong>Prompt ensembling.</strong> Each of 38 houseplants has 2 or 3 descriptions, each written in 3 phrasings, plus 7 kinds of "not a plant". The text encoder embeds all of them once; each class is the normalised average of its prompt vectors. Those class vectors are then cached in this browser, so later visits skip the text model.</li>
+        <li><strong>Matching.</strong> The photo's vector is compared with every class by cosine similarity, and a softmax with CLIP's temperature of 100 turns that into probabilities.</li>
+        <li><strong>Knowing when it doesn't know.</strong> If "not a plant" outweighs the best plant, it says so. Below 45% or a lead under 20 points, it calls it a best guess and shows the runners-up.</li>
       </ol>
-      <p class="sub">Pet safety follows the ASPCA's list of toxic and non-toxic plants. If a pet ate a plant, call your vet. <a href="https://github.com/a-gantzia/plant-pal">Code on GitHub</a>.</p>
+      <p>Pet safety follows the ASPCA's lists of toxic and non-toxic plants. <a href="https://github.com/a-gantzia/plant-pal">Code and tests on GitHub</a>.</p>
     </section>
   </main>
 
+  <footer>
+    <p>Made by <a href="https://a-gantzia.github.io/">Angel Gantzia</a>. If a pet ate a plant, call your vet.</p>
+  </footer>
+
   <template id="resultTpl">
-    <div class="card">
-      <div class="card-head">
-        <div>
+    <article class="card">
+      <div class="card-top">
+        <img class="thumb" alt="" />
+        <div class="card-title">
           <p class="verdict"></p>
           <h3 class="name"></h3>
           <p class="latin"></p>
         </div>
-        <span class="pet"></span>
       </div>
-      <dl class="facts">
-        <div><dt>Light</dt><dd class="light"></dd></div>
-        <div><dt>Water</dt><dd class="water"></dd></div>
-        <div><dt>Humidity</dt><dd class="humidity"></dd></div>
-      </dl>
+      <div class="confidence" data-explain="">
+        <div class="conf-track"><span class="conf-fill"></span></div>
+        <span class="conf-label"></span>
+      </div>
+      <div class="facts">
+        <div class="fact"><span class="fact-icon" aria-hidden="true">☀️</span><div><span class="fact-k">Light</span><span class="fact-v light"></span></div></div>
+        <div class="fact" data-explain=""><span class="fact-icon" aria-hidden="true">💧</span><div><span class="fact-k">Water</span><span class="fact-v water"></span></div></div>
+        <div class="fact"><span class="fact-icon" aria-hidden="true">💨</span><div><span class="fact-k">Humidity</span><span class="fact-v humidity"></span></div></div>
+        <div class="fact pet" data-explain="Based on the ASPCA's lists of plants that are toxic or non-toxic to cats and dogs. Toxic usually means mouth irritation or an upset stomach, but it varies."><span class="fact-icon" aria-hidden="true">🐾</span><div><span class="fact-k">Pets</span><span class="fact-v pet-v"></span></div></div>
+      </div>
       <p class="tip"></p>
       <div class="add-row">
-        <label>It sits in a
+        <label class="spot-label">It sits in a
           <select class="spot">
             <option value="bright">bright</option>
             <option value="medium" selected>medium</option>
@@ -77,7 +126,8 @@
         <button class="primary add" type="button">Add to my shelf</button>
       </div>
       <div class="alts"></div>
-    </div>
+      <div class="xp-only xp-panel scores"></div>
+    </article>
   </template>
 
   <script type="module" src="app.js"></script>

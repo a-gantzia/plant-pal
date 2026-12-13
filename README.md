@@ -34,7 +34,8 @@ flowchart LR
 
 ```bash
 python -m http.server -d site 8000   # then open http://localhost:8000
-node --test tests/*.test.mjs         # 12 tests: class vectors, decision logic, care data, schedule
+npm ci && npm run lint               # ESLint
+npm test                             # 12 tests: class vectors, decision logic, care data, schedule
 ```
 
 ## Project layout

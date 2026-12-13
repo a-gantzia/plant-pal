@@ -338,7 +338,7 @@ function showAnswer(answer, scores, ms) {
     box.append(card);
     return;
   }
-  const { top, alternatives } = answer;
+  const { top } = answer;
   const verdict = answer.kind === "sure" ? "Looks like" : "My best guess";
   box.append(plantCard(plantsById.get(top.plantId), { verdict, answer, scores, ms }));
   box.scrollIntoView({ behavior: "smooth", block: "nearest" });
